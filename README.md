@@ -47,7 +47,7 @@ starts the workflow every 2 minutes through the GitHub API:
 
 - **Token:** a fine-grained personal access token limited to this repo, with
   *Actions: Read and write* permission.
-- **cron-job.org job:** `POST https://api.github.com/repos/BooSayLeen/Doomsday-VOX-Monitor/actions/workflows/monitor.yml/dispatches`
+- **cron-job.org job:** `POST https://api.github.com/repos/iM3A797/Doomsday-VOX-Monitor/actions/workflows/monitor.yml/dispatches`
   with headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`,
   and body `{"ref":"claude/fervent-darwin-5pv8zh"}`. GitHub answers `204` on success.
 
