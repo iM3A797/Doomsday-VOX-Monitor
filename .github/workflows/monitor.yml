@@ -29,12 +29,12 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: state.json
-          key: vox-state-${{ github.run_id }}
-          restore-keys: vox-state-
+          key: vox-state-${{ vars.TARGET_DATE || '2027-01-02' }}-${{ github.run_id }}
+          restore-keys: vox-state-${{ vars.TARGET_DATE || '2027-01-02' }}-
       - name: Check VOX
         run: python monitor.py ${{ inputs.test_notify && '--test-notify' || '--once' }}
         env:
-          TARGET_DATE: ${{ vars.TARGET_DATE || '2026-12-26' }}
+          TARGET_DATE: ${{ vars.TARGET_DATE || '2027-01-02' }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           NTFY_EMAIL: ${{ secrets.NTFY_EMAIL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -57,4 +57,4 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: state.json
-          key: vox-state-${{ github.run_id }}
+          key: vox-state-${{ vars.TARGET_DATE || '2027-01-02' }}-${{ github.run_id }}
