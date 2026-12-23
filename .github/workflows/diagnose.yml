@@ -1,0 +1,23 @@
+name: Diagnose VOX dates
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: pip install -q curl_cffi --break-system-packages
+      - run: |
+          cat > p.py <<'PY'
+          import re, html, time
+          from curl_cffi import requests as c
+          A="c=city-centre-alexandria"
+          I="m=avengers-doomsday-infinity-vision"; R="m=avengers-doomsday"
+          for q in [f"{A}",f"{A}&{I}",f"{A}&{I}&d=20261224",f"{A}&{I}&d=20261230",f"{A}&{I}&d=20270102",f"{A}&{R}&d=20270102",f"{A}&{I}&{R}&d=20270102",f"{A}&d=20261224",f"{A}&{I}&x={int(time.time())}"]:
+              r=c.get("https://egy.voxcinemas.com/showtimes?"+q,impersonate="chrome",timeout=45); h=html.unescape(r.text)
+              navs=re.findall(r'<nav class="date-filter".*?</nav>',h,re.S)
+              print("@@",q,r.status_code,"links",len(set(re.findall(r"/booking/0032-\d+",h))),{k:v for k,v in r.headers.items() if k.lower() in("age","cache-control","cf-cache-status","x-cache","last-modified","expires","date")})
+              for n in navs: print("@@   nav",re.sub(r"\s+"," ",re.sub(r"</?(li|ol|div|nav)[^>]*>","",n))[:1500])
+          h=c.get("https://egy.voxcinemas.com/movies/avengers-doomsday-infinity-vision",impersonate="chrome",timeout=45).text
+          print("@@ movie page dates",sorted(set(re.findall(r"202[67]-?\d\d-?\d\d",h))))
+          PY
+          python3 p.py
