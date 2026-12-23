@@ -254,7 +254,7 @@ def check(state: dict) -> None:
 
 # ---------------------------------------------------------- daily update ---
 
-VERSIONS = {"Infinity Vision": MOVIE_SLUG, "Regular": EARLY_SLUG}
+VERSIONS = {"Infinity": MOVIE_SLUG, "Regular": EARLY_SLUG}
 
 
 def short(day: str) -> str:
@@ -270,26 +270,63 @@ def collect(today: date) -> dict[str, dict[str, list[str]]]:
             for name, slug in VERSIONS.items()}
 
 
+LINE = 44  # characters per line in an iPhone notification, which shows 4 lines
+
+
+def ranges(days: list[str], weekdays: bool = False) -> str:
+    """Sorted ISO days, compactly: '23-26, 28 Dec, 1-2 Jan'."""
+    def label(d: date) -> str:
+        return f"{d:%a} {d.day}" if weekdays else str(d.day)
+
+    runs: list[list[date]] = []
+    for d in map(date.fromisoformat, days):
+        if runs and d - runs[-1][-1] == timedelta(1) and d.month == runs[-1][-1].month:
+            runs[-1].append(d)
+        else:
+            runs.append([d])
+    out = ""
+    for i, run in enumerate(runs):
+        out += label(run[0]) + (f"-{label(run[-1])}" if len(run) > 1 else "")
+        last = i == len(runs) - 1
+        if last or runs[i + 1][0].month != run[0].month:
+            out += f" {run[0]:%b}"
+        out += "" if last else ", "
+    return out
+
+
 def digest_body(data: dict, previous: dict | None) -> str:
-    # The days come first and without blank lines: phone previews show only ~4 lines.
+    """At most 4 lines of LINE characters, so nothing is cut off on the lock screen."""
     lines = []
     for name, days in data.items():
-        listed = ", ".join(f"{short(d)} ({len(found)} show{'s' if len(found) != 1 else ''})"
-                           for d, found in days.items())
-        lines.append(f"Available {name}: {listed or 'no days yet'}")
+        line = f"{name}: " + ", ".join(
+            f"{short(d)} ({len(found)} show{'s' if len(found) != 1 else ''})"
+            for d, found in days.items())
+        if len(line) > LINE:
+            line = f"{name}: {ranges(list(days), weekdays=True)}"
+        if len(line) > LINE:
+            line = f"{name}: {ranges(list(days))}"
+        lines.append(line if days else f"{name}: no days yet")
     target = TARGET_DATE.isoformat()
-    status = "ON SALE" if target in data["Infinity Vision"] else "not on sale yet"
-    lines.append(f"Your date {short(target)}, Infinity Vision: {status}")
+    status = "ON SALE" if target in data["Infinity"] else "not on sale yet"
+    lines.append(f"{short(target)} Infinity: {status}")
     if previous is not None:
-        new = [f"{short(d)} ({name})" for name, days in data.items()
-               for d in days if d not in previous.get(name, [])]
-        lines.append(f"New since last update: {', '.join(new) or 'nothing'}")
-    lines.append(CINEMA_NAME)
+        new = {name: [d for d in days if d not in previous.get(name, [])]
+               for name, days in data.items()}
+        new = {name: days for name, days in new.items() if days}
+        if not new:
+            line = "New: nothing since last update"
+        elif len(new) == len(data) and len({tuple(days) for days in new.values()}) == 1:
+            line = f"New: {ranges(next(iter(new.values())))}"
+        else:
+            line = "New: " + "; ".join(f"{name} {ranges(days)}" for name, days in new.items())
+            if len(line) > LINE:
+                line = "New: " + ", ".join(f"{len(days)} {name}" for name, days in new.items()) + " days"
+        lines.append(line)
     return "\n".join(lines)
 
 
 def send_digest(data: dict, previous: dict | None) -> bool:
-    return bool(notify("Daily update: Doomsday days on sale", digest_body(data, previous),
+    return bool(notify("Doomsday daily update", digest_body(data, previous),
                        f"{BASE}/showtimes?c={CINEMA_SLUG}&m={MOVIE_SLUG}", urgent=False, priority=4))
 
 

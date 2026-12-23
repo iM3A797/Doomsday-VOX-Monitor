@@ -106,15 +106,15 @@ def test_digest_once_a_day_at_22_cairo(monkeypatch):
     assert len(fetched) == 2 * 11  # 23 Dec to 2 Jan inclusive, both versions
     title, body, urgent, priority = sent[0]
     assert title != "DOOMSDAY INFINITY VISION TICKETS LIVE!" and not urgent and priority == 4
-    assert body.startswith("Available Infinity Vision: Thu 24 Dec (2 shows)\n")
-    assert "Available Regular: Wed 23 Dec (2 shows), Thu 24 Dec (2 shows)" in body
-    assert "Sat 2 Jan, Infinity Vision: not on sale yet" in body
+    assert body.startswith("Infinity: Thu 24 Dec (2 shows)\n")
+    assert "Regular: Wed 23-Thu 24 Dec\n" in body
+    assert "Sat 2 Jan Infinity: not on sale yet" in body
 
     live.append((IV, "2027-01-02"))
     monitor.digest(state, cairo(24, 22))
     assert len(sent) == 2
-    assert "New since last update: Sat 2 Jan (Infinity Vision)" in sent[1][1]
-    assert "Infinity Vision: ON SALE" in sent[1][1]
+    assert "New: Infinity 2 Jan" in sent[1][1]
+    assert "Sat 2 Jan Infinity: ON SALE" in sent[1][1]
 
 
 def test_digest_waits_for_every_page_even_past_midnight(monkeypatch):
@@ -139,6 +139,22 @@ def test_digest_retried_if_no_channel_worked(monkeypatch):
     state = {}
     monitor.digest(state, cairo(23, 22))
     assert "digest_sent" not in state and state["digest_due"]
+
+
+def test_digest_always_fits_the_iphone_notification():
+    days = [f"2026-12-{d}" for d in range(23, 32)] + ["2027-01-01", "2027-01-02"]
+    subsets = [[d for i, d in enumerate(days) if n >> i & 1] for n in range(2 ** len(days))]
+    for i, a in enumerate(subsets):
+        for b in (a, subsets[-1 - i], subsets[i * 7 % len(subsets)]):
+            data = {"Infinity": {d: ["x"] * 12 for d in a}, "Regular": {d: ["x"] for d in b}}
+            for previous in (None, {}, {"Infinity": b, "Regular": a}):
+                lines = monitor.digest_body(data, previous).split("\n")
+                assert len(lines) <= 4 and max(map(len, lines)) <= 44, lines
+
+
+def test_ranges():
+    assert monitor.ranges(["2026-12-23", "2026-12-24", "2026-12-26", "2026-12-31",
+                           "2027-01-01", "2027-01-02"]) == "23-24, 26, 31 Dec, 1-2 Jan"
 
 
 def test_ntfy_priorities(monkeypatch):
