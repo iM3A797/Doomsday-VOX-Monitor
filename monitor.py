@@ -208,10 +208,23 @@ def save_state(state: dict) -> None:
     STATE_FILE.write_text(json.dumps(state, indent=2))
 
 
+# Alert texts are kept short enough for an iPhone lock screen: about 28 characters
+# of title and 4 lines of LINE characters.
+LINE = 44
+
+
+def shows(found: list[str]) -> str:
+    return f"{len(found)} show{'s' if len(found) != 1 else ''}"
+
+
+def short(d: date) -> str:
+    return f"{d:%a} {d.day} {d:%b}"
+
+
 def alarm(found: list[str]) -> None:
-    notify("DOOMSDAY INFINITY VISION TICKETS LIVE!",
-           f"{LABEL}\n{len(found)} showtime(s) bookable. Book NOW!\n{BASE}{found[0]}\n"
-           "This repeats until you stop it.", POLL_URL, urgent=True)
+    notify(f"{TARGET_DATE.day} {TARGET_DATE:%b} TICKETS LIVE!".upper(),
+           f"Doomsday Infinity Vision: {shows(found)}\n{CINEMA_NAME}, {short(TARGET_DATE)}\n"
+           "Tap to book NOW\nRepeats until you stop it", POLL_URL, urgent=True)
 
 
 def check(state: dict) -> None:
@@ -244,10 +257,9 @@ def check(state: dict) -> None:
     if early:
         state["early_alerted"] = True
         log(f"early warning: {len(early)} regular showtime(s) for {DAY}")
-        notify(f"Doomsday on sale for {TARGET_DATE:%d %b} (not Infinity Vision yet)",
-               f"Regular Avengers: Doomsday at {CINEMA_NAME} on {DAY} is bookable "
-               f"({len(early)} showtimes). Infinity Vision may follow soon.",
-               EARLY_URL, urgent=True)
+        notify(f"{TARGET_DATE.day} {TARGET_DATE:%b}: regular only so far",
+               f"Regular Doomsday: {shows(early)}\n{CINEMA_NAME}, {short(TARGET_DATE)}\n"
+               "Infinity Vision: not on sale yet", EARLY_URL, urgent=True)
 
     log(f"not yet: {LABEL}")
 
@@ -257,20 +269,12 @@ def check(state: dict) -> None:
 VERSIONS = {"Infinity": MOVIE_SLUG, "Regular": EARLY_SLUG}
 
 
-def short(day: str) -> str:
-    d = date.fromisoformat(day)
-    return f"{d:%a} {d.day} {d:%b}"
-
-
 def collect(today: date) -> dict[str, dict[str, list[str]]]:
     """{version: {ISO day: booking links}} for the days on sale from today to the
     target date. Raises on the first page VOX doesn't answer."""
     days = [today + timedelta(n) for n in range((TARGET_DATE - today).days + 1)]
     return {name: {d.isoformat(): found for d in days if (found := on_sale(showtimes_url(slug, d)))}
             for name, slug in VERSIONS.items()}
-
-
-LINE = 44  # characters per line in an iPhone notification, which shows 4 lines
 
 
 def ranges(days: list[str], weekdays: bool = False) -> str:
@@ -299,7 +303,7 @@ def digest_body(data: dict, previous: dict | None) -> str:
     lines = []
     for name, days in data.items():
         line = f"{name}: " + ", ".join(
-            f"{short(d)} ({len(found)} show{'s' if len(found) != 1 else ''})"
+            f"{short(date.fromisoformat(d))} ({shows(found)})"
             for d, found in days.items())
         if len(line) > LINE:
             line = f"{name}: {ranges(list(days), weekdays=True)}"
@@ -308,7 +312,7 @@ def digest_body(data: dict, previous: dict | None) -> str:
         lines.append(line if days else f"{name}: no days yet")
     target = TARGET_DATE.isoformat()
     status = "ON SALE" if target in data["Infinity"] else "not on sale yet"
-    lines.append(f"{short(target)} Infinity: {status}")
+    lines.append(f"{short(TARGET_DATE)} Infinity: {status}")
     if previous is not None:
         new = {name: [d for d in days if d not in previous.get(name, [])]
                for name, days in data.items()}

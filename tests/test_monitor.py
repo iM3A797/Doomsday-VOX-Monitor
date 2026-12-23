@@ -40,7 +40,7 @@ def test_quiet():
 def test_alarm_repeats_until_stopped():
     state = {}
     pages = {monitor.POLL_URL: LIVE, monitor.EARLY_URL: LIVE}
-    assert run(pages, state, 20) == [("DOOMSDAY INFINITY VISION TICKETS LIVE!", True)] * 20
+    assert run(pages, state, 20) == [("2 JAN TICKETS LIVE!", True)] * 20
     state["stopped"] = True
     assert run(pages, state, 5) == []
 
@@ -105,7 +105,7 @@ def test_digest_once_a_day_at_22_cairo(monkeypatch):
     assert len(sent) == 1
     assert len(fetched) == 2 * 11  # 23 Dec to 2 Jan inclusive, both versions
     title, body, urgent, priority = sent[0]
-    assert title != "DOOMSDAY INFINITY VISION TICKETS LIVE!" and not urgent and priority == 4
+    assert title != "2 JAN TICKETS LIVE!" and not urgent and priority == 4
     assert body.startswith("Infinity: Thu 24 Dec (2 shows)\n")
     assert "Regular: Wed 23-Thu 24 Dec\n" in body
     assert "Sat 2 Jan Infinity: not on sale yet" in body
@@ -152,6 +152,19 @@ def test_digest_always_fits_the_iphone_notification():
                 assert len(lines) <= 4 and max(map(len, lines)) <= 44, lines
 
 
+def test_alerts_fit_the_iphone_notification(monkeypatch):
+    sent = []
+    monkeypatch.setattr(monitor, "notify", lambda title, body, url, urgent=True: sent.append((title, body, url)))
+    pages = {monitor.POLL_URL: EMPTY, monitor.EARLY_URL: LIVE}
+    monkeypatch.setattr(monitor, "fetch", lambda url: pages[url])
+    monitor.check({})
+    monitor.alarm(["x"] * 12)
+    assert sent[1][2] == monitor.POLL_URL
+    for title, body, _ in sent:
+        assert len(title) <= 28
+        assert len(body.split("\n")) <= 4 and max(map(len, body.split("\n"))) <= 44, body
+
+
 def test_ranges():
     assert monitor.ranges(["2026-12-23", "2026-12-24", "2026-12-26", "2026-12-31",
                            "2027-01-01", "2027-01-02"]) == "23-24, 26, 31 Dec, 1-2 Jan"
@@ -182,7 +195,7 @@ def test_digest_on_target_day(monkeypatch):
 def test_early_warning_once():
     state = {}
     sent = run({monitor.POLL_URL: EMPTY, monitor.EARLY_URL: LIVE}, state, 3)
-    assert len(sent) == 1 and "not Infinity Vision yet" in sent[0][0]
+    assert len(sent) == 1 and sent[0][0] == "2 Jan: regular only so far"
 
 
 def test_errors_warn_once_at_10():
