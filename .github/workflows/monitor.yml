@@ -15,7 +15,7 @@ on:
           - rearm-alarm     # undo stop-alarm
           - digest-now      # send the daily update right away
           - digest-preview  # only print it in the log
-          - test-notify     # send a test alert
+          - test-notify     # send the alarm once, marked TEST
 
 concurrency:
   group: vox-monitor

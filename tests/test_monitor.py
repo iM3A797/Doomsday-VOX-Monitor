@@ -159,6 +159,8 @@ def test_alerts_fit_the_iphone_notification(monkeypatch):
     monkeypatch.setattr(monitor, "fetch", lambda url: pages[url])
     monitor.check({})
     monitor.alarm(["x"] * 12)
+    monitor.alarm(["x"] * 12, test=True)
+    assert sent[2][0].startswith("TEST") and "TEST" not in "".join(sent[1])
     assert sent[1][2] == monitor.POLL_URL
     for title, body, _ in sent:
         assert len(title) <= 28

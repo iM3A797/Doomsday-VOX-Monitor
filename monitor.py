@@ -10,7 +10,7 @@ VOX rejects non-browser TLS, so pages are fetched with curl_cffi impersonating C
 Usage:
     python monitor.py                  # loop forever (every CHECK_INTERVAL_SECONDS)
     python monitor.py --once           # single check (GitHub Actions)
-    python monitor.py --test-notify    # send a test alert on every configured channel
+    python monitor.py --test-notify    # send the alarm once, marked TEST
     python monitor.py --stop-alarm     # silence the tickets-live alarm
     python monitor.py --rearm-alarm    # undo --stop-alarm
     python monitor.py --digest-now     # send the daily update right away
@@ -221,10 +221,12 @@ def short(d: date) -> str:
     return f"{d:%a} {d.day} {d:%b}"
 
 
-def alarm(found: list[str]) -> None:
-    notify(f"{TARGET_DATE.day} {TARGET_DATE:%b} TICKETS LIVE!".upper(),
-           f"Doomsday Infinity Vision: {shows(found)}\n{CINEMA_NAME}, {short(TARGET_DATE)}\n"
-           "Tap to book NOW\nRepeats until you stop it", POLL_URL, urgent=True)
+def alarm(found: list[str], test: bool = False) -> list[str]:
+    title = f"{TARGET_DATE.day} {TARGET_DATE:%b} TICKETS LIVE!".upper()
+    last = "TEST ONLY: these are not real tickets" if test else "Repeats until you stop it"
+    return notify(f"TEST: {title}" if test else title,
+                  f"Doomsday Infinity Vision: {shows(found)}\n{CINEMA_NAME}, {short(TARGET_DATE)}\n"
+                  f"Tap to book NOW\n{last}", POLL_URL, urgent=True)
 
 
 def check(state: dict) -> None:
@@ -355,7 +357,7 @@ def digest(state: dict, now: datetime) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description="VOX ticket monitor")
     ap.add_argument("--once", action="store_true", help="run a single check and exit")
-    ap.add_argument("--test-notify", action="store_true", help="send a test alert and exit")
+    ap.add_argument("--test-notify", action="store_true", help="send the alarm once, marked TEST")
     ap.add_argument("--stop-alarm", action="store_true", help="silence the tickets-live alarm")
     ap.add_argument("--rearm-alarm", action="store_true", help="undo --stop-alarm")
     ap.add_argument("--digest-now", action="store_true", help="send the daily update and exit")
@@ -363,9 +365,7 @@ def main() -> int:
     args = ap.parse_args()
 
     if args.test_notify:
-        ok = notify("VOX monitor test", f"If you see this, alerts work.\nWatching: {LABEL}",
-                    POLL_URL, urgent=False)
-        return 0 if ok else 1
+        return 0 if alarm(["example"] * 3, test=True) else 1
 
     if args.stop_alarm or args.rearm_alarm:
         state = load_state()
