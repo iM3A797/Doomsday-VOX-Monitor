@@ -5,6 +5,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import monitor  # noqa: E402
 
+REAL_NOTIFY = monitor.notify
+
 LIVE = '<a href="/booking/0032-170001">19:30</a> <a href="/booking/0032-170002">22:45</a>'
 OTHER_CINEMA = '<a href="/booking/0028-568458">19:30</a>'
 EMPTY = '<input type="checkbox" name="m" value="x" /><p>No showtimes</p>'
@@ -83,7 +85,8 @@ def digests(monkeypatch, live, broken=()):
 
     monkeypatch.setattr(monitor, "fetch", fetch)
     monkeypatch.setattr(monitor, "notify",
-                        lambda title, body, url, urgent=True: sent.append((title, body, urgent)) or ["ntfy"])
+                        lambda title, body, url, urgent=True, priority=None:
+                        sent.append((title, body, urgent, priority)) or ["ntfy"])
     return sent, fetched
 
 
@@ -101,8 +104,8 @@ def test_digest_once_a_day_at_22_cairo(monkeypatch):
     monitor.digest(state, cairo(24, 9))
     assert len(sent) == 1
     assert len(fetched) == 2 * 11  # 23 Dec to 2 Jan inclusive, both versions
-    title, body, urgent = sent[0]
-    assert title != "DOOMSDAY INFINITY VISION TICKETS LIVE!" and not urgent
+    title, body, urgent, priority = sent[0]
+    assert title != "DOOMSDAY INFINITY VISION TICKETS LIVE!" and not urgent and priority == 4
     assert "Infinity Vision: Thu 24 Dec (2)\n" in body
     assert "Regular: Wed 23 Dec (2), Thu 24 Dec (2)" in body
     assert "Sat 2 Jan, Infinity Vision: not on sale yet" in body
@@ -136,6 +139,22 @@ def test_digest_retried_if_no_channel_worked(monkeypatch):
     state = {}
     monitor.digest(state, cairo(23, 22))
     assert "digest_sent" not in state and state["digest_due"]
+
+
+def test_ntfy_priorities(monkeypatch):
+    import requests
+    seen = []
+
+    class Ok:
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setenv("NTFY_TOPIC", "t")
+    monkeypatch.setattr(requests, "post", lambda url, headers, **k: seen.append(headers["Priority"]) or Ok())
+    REAL_NOTIFY("a", "b", "u")
+    REAL_NOTIFY("a", "b", "u", urgent=False)
+    REAL_NOTIFY("a", "b", "u", urgent=False, priority=4)
+    assert seen == ["5", "3", "4"]
 
 
 def test_digest_on_target_day(monkeypatch):

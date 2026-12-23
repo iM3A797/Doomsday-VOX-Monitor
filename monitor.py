@@ -108,8 +108,10 @@ def on_sale(url: str) -> list[str]:
 
 # ---------------------------------------------------------------- notify ---
 
-def notify(title: str, body: str, url: str, urgent: bool = True) -> list[str]:
-    """Send on every configured channel. Returns the channels that worked."""
+def notify(title: str, body: str, url: str, urgent: bool = True,
+           priority: int | None = None) -> list[str]:
+    """Send on every configured channel. Returns the channels that worked.
+    `priority` overrides the ntfy priority (1-5; 5 if urgent, else 3)."""
     import requests
 
     sent: list[str] = []
@@ -123,7 +125,7 @@ def notify(title: str, body: str, url: str, urgent: bool = True) -> list[str]:
 
     if env("NTFY_TOPIC"):
         def ntfy():
-            headers = {"Title": title, "Priority": "5" if urgent else "3",
+            headers = {"Title": title, "Priority": str(priority or (5 if urgent else 3)),
                        "Tags": "rotating_light,movie_camera" if urgent else "calendar",
                        "Click": url,
                        "Actions": f"view, {'Book now' if urgent else 'Open VOX'}, {url}"}
@@ -285,7 +287,7 @@ def digest_body(data: dict, previous: dict | None) -> str:
 
 def send_digest(data: dict, previous: dict | None) -> bool:
     return bool(notify("Daily update: Doomsday days on sale", digest_body(data, previous),
-                       f"{BASE}/showtimes?c={CINEMA_SLUG}&m={MOVIE_SLUG}", urgent=False))
+                       f"{BASE}/showtimes?c={CINEMA_SLUG}&m={MOVIE_SLUG}", urgent=False, priority=4))
 
 
 def digest(state: dict, now: datetime) -> None:
