@@ -2,6 +2,8 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import monitor  # noqa: E402
 
@@ -165,6 +167,21 @@ def test_alerts_fit_the_iphone_notification(monkeypatch):
     for title, body, _ in sent:
         assert len(title) <= 28
         assert len(body.split("\n")) <= 4 and max(map(len, body.split("\n"))) <= 44, body
+
+
+def test_listed_days_reads_the_date_menu(monkeypatch):
+    link = '<li> <a href="/showtimes?c&#x3D;city-centre-alexandria&amp;d&#x3D;%s">x</a> </li>'
+    page = ('<input type="hidden" class="" name="m" value="avengers-doomsday" />'
+            '<input type="hidden" class="" name="d" value="20261223" />'
+            '<nav class="date-filter" ><ol><li> <span>Today</span> </li>' + link % "20261224"
+            + link % "20270102" + link % "20270103" + "</ol></nav>" + link % "20261231")
+    monkeypatch.setattr(monitor, "fetch", lambda url: page + LIVE)
+    assert monitor.listed_days("x") == ["2026-12-23", "2026-12-24", "2027-01-02"]
+    monkeypatch.setattr(monitor, "fetch", lambda url: page)
+    assert monitor.listed_days("x") == ["2026-12-24", "2027-01-02"]
+    monkeypatch.setattr(monitor, "fetch", lambda url: BLOCK_PAGE)
+    with pytest.raises(RuntimeError):
+        monitor.listed_days("x")
 
 
 def test_ranges():

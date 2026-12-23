@@ -19,6 +19,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
 import re
@@ -91,17 +92,17 @@ def fetch(url: str) -> str:
     return r.text
 
 
-def bookings(html: str) -> list[str]:
-    return sorted(set(BOOKING_RE.findall(html)))
+def bookings(page: str) -> list[str]:
+    return sorted(set(BOOKING_RE.findall(page)))
 
 
 def on_sale(url: str) -> list[str]:
     """Booking links on a showtimes page. Raises if VOX sent some other page."""
-    html = fetch(url)
-    found = bookings(html)
+    page = fetch(url)
+    found = bookings(page)
     # An error or block page must not pass for "no showtimes": the real page always
     # has the movie filter.
-    if not found and 'name="m"' not in html:
+    if not found and 'name="m"' not in page:
         raise RuntimeError(f"not a showtimes page: {url}")
     return found
 
@@ -271,6 +272,22 @@ def check(state: dict) -> None:
 VERSIONS = {"Infinity": MOVIE_SLUG, "Regular": EARLY_SLUG}
 
 
+def listed_days(slug: str) -> list[str]:
+    """ISO days in the movie's date menu, up to the target date. One page load."""
+    url = f"{BASE}/showtimes?c={CINEMA_SLUG}&m={slug}"
+    page = html.unescape(fetch(url))
+    if 'name="m"' not in page:
+        raise RuntimeError(f"not a showtimes page: {url}")
+    menu = re.search(r'<nav class="date-filter".*?</nav>', page, re.S)
+    days = set(re.findall(r"[?&]d=(\d{8})", menu.group())) if menu else set()
+    # The day being shown is plain text in the menu, without a link.
+    shown = re.search(r'name="d"\s+value="(\d{8})"', page)
+    if shown and bookings(page):
+        days.add(shown.group(1))
+    iso = sorted(datetime.strptime(d, "%Y%m%d").date().isoformat() for d in days)
+    return [d for d in iso if d <= TARGET_DATE.isoformat()]
+
+
 def collect(today: date) -> dict[str, dict[str, list[str]]]:
     """{version: {ISO day: booking links}} for the days on sale from today to the
     target date. Raises on the first page VOX doesn't answer."""
@@ -379,6 +396,9 @@ def main() -> int:
         for name, days in data.items():
             for day, found in days.items():
                 log(f"{name} {day}: {found}")
+        if args.digest_preview:
+            for name, slug in VERSIONS.items():
+                log(f"{name} date menu: {listed_days(slug)}")
         print(digest_body(data, None))
         return 0 if args.digest_preview or send_digest(data, None) else 1
 
