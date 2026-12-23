@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import monitor  # noqa: E402
 
 REAL_NOTIFY = monitor.notify
+REAL_LISTED = monitor.listed_days
 
 LIVE = '<a href="/booking/0032-170001">19:30</a> <a href="/booking/0032-170002">22:45</a>'
 OTHER_CINEMA = '<a href="/booking/0028-568458">19:30</a>'
@@ -149,8 +150,9 @@ def test_digest_always_fits_the_iphone_notification():
     for i, a in enumerate(subsets):
         for b in (a, subsets[-1 - i], subsets[i * 7 % len(subsets)]):
             data = {"Infinity": {d: ["x"] * 12 for d in a}, "Regular": {d: ["x"] for d in b}}
+            added = {name: dict.fromkeys(days, "2026-12-23T22:42+02:00") for name in monitor.VERSIONS}
             for previous in (None, {}, {"Infinity": b, "Regular": a}):
-                lines = monitor.digest_body(data, previous).split("\n")
+                lines = monitor.digest_body(data, previous, added).split("\n")
                 assert len(lines) <= 4 and max(map(len, lines)) <= 44, lines
 
 
@@ -182,6 +184,65 @@ def test_listed_days_reads_the_date_menu(monkeypatch):
     monkeypatch.setattr(monitor, "fetch", lambda url: BLOCK_PAGE)
     with pytest.raises(RuntimeError):
         monitor.listed_days("x")
+
+
+def tracker(monkeypatch, listed, works=True):
+    sent = []
+    monkeypatch.setattr(monitor, "listed_days", lambda slug: list(listed[slug]))
+    monkeypatch.setattr(monitor, "notify", lambda title, body, url, urgent=True, priority=None:
+                        (sent.append((title, body, url, urgent, priority)) or ["ntfy"]) if works else [])
+    return sent
+
+
+def test_new_days_alert_once_with_the_time(monkeypatch):
+    listed = {IV: ["2026-12-23"], REG: ["2026-12-23"]}
+    sent = tracker(monkeypatch, listed)
+    state = {"digest_days": {"Infinity": ["2026-12-23"], "Regular": ["2026-12-23"]}}
+    monitor.track_days(state, cairo(23, 19, 40))
+    assert sent == []
+    for slug in (IV, REG):
+        listed[slug] += ["2026-12-24", "2026-12-25"]
+    monitor.track_days(state, cairo(23, 19, 42))
+    monitor.track_days(state, cairo(23, 19, 44))
+    listed[IV].remove("2026-12-24")  # sold out, then back: not new
+    monitor.track_days(state, cairo(23, 19, 46))
+    listed[IV].append("2026-12-24")
+    monitor.track_days(state, cairo(23, 19, 48))
+    assert len(sent) == 1
+    title, body, url, urgent, priority = sent[0]
+    assert title == "New Doomsday days added" and not urgent and priority == 4
+    assert body == ("Infinity: Thu 24-Fri 25 Dec\nRegular: Thu 24-Fri 25 Dec\n"
+                    "Added around 7:42 PM\nSat 2 Jan Infinity: not on sale yet")
+    assert url.endswith("m=avengers-doomsday-infinity-vision&d=20261224")
+
+    data = {name: {d: ["x"] for d in ("2026-12-24", "2026-12-25")} for name in monitor.VERSIONS}
+    old = {"Infinity": [], "Regular": []}
+    assert "New 7:42 PM: 24-25 Dec" in monitor.digest_body(data, old, state["added"], date(2026, 12, 23))
+    assert "New Wed 7:42 PM: 24-25 Dec" in monitor.digest_body(data, old, state["added"], date(2026, 12, 24))
+
+
+def test_first_run_and_target_date_make_no_new_days_alert(monkeypatch):
+    listed = {IV: ["2026-12-24"], REG: ["2026-12-24"]}
+    sent = tracker(monkeypatch, listed)
+    state = {}
+    monitor.track_days(state, cairo(23, 12))
+    listed[IV].append("2027-01-02")
+    monitor.track_days(state, cairo(24, 12))
+    assert sent == [] and state["added"]["Infinity"]["2027-01-02"].startswith("2026-12-24T12:00")
+
+
+def test_new_days_alert_retried_if_it_was_not_sent_or_vox_failed(monkeypatch):
+    listed = {IV: ["2026-12-24", "2026-12-25"], REG: []}
+    before = {"added": {"Infinity": {"2026-12-24": ""}, "Regular": {}}}
+    state = {"added": dict(before["added"])}
+    tracker(monkeypatch, listed, works=False)
+    monitor.track_days(state, cairo(24, 12))
+    assert state == before
+    sent = tracker(monkeypatch, listed)
+    monkeypatch.setattr(monitor, "fetch", lambda url: BLOCK_PAGE)
+    monkeypatch.setattr(monitor, "listed_days", REAL_LISTED)
+    monitor.track_days(state, cairo(24, 12, 2))
+    assert state == before and sent == []
 
 
 def test_ranges():

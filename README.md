@@ -22,6 +22,7 @@ that date is on sale. VOX hangs on non-browser requests, so pages are fetched wi
 | Infinity Vision booking links for 2 Jan appear | **URGENT**, repeated on every run (about every 2 minutes) until stopped |
 | Regular Doomsday becomes bookable for 2 Jan | **URGENT**, once (early warning) |
 | 10 checks fail in a row | normal priority, once |
+| VOX adds earlier days (within about 2 minutes) | high priority, once: the new days and the time |
 | Every day at 10 PM Cairo time | high priority: the days on sale from today to 2 Jan, for both versions |
 
 The daily update goes out only when VOX has answered for every day. If a page fails,

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """VOX Cinemas ticket monitor: Avengers: Doomsday (Infinity Vision),
 City Centre Alexandria, 2 Jan 2027. Alerts your phone when tickets drop, repeating
-on every check until stopped, and sends a daily update of the days on sale so far.
+on every check until stopped. Also alerts once when VOX adds earlier days, and sends a
+daily update of the days on sale so far.
 
 Same detection as the old Spider-Man script: the cinema+movie+date filtered
 showtimes page lists /booking/0032-NNNNNN links only once that date is on sale.
@@ -317,7 +318,45 @@ def ranges(days: list[str], weekdays: bool = False) -> str:
     return out
 
 
-def digest_body(data: dict, previous: dict | None) -> str:
+def day_line(name: str, days: list[str]) -> str:
+    line = f"{name}: {ranges(days, weekdays=True)}"
+    return line if len(line) <= LINE else f"{name}: {ranges(days)}"
+
+
+def clock(t: datetime) -> str:
+    return f"{t.hour % 12 or 12}:{t:%M %p}"
+
+
+def track_days(state: dict, now: datetime) -> None:
+    """Record when each day first shows up on VOX, and alert once about new ones."""
+    try:
+        listed = {name: listed_days(slug) for name, slug in VERSIONS.items()}
+    except Exception as e:
+        log(f"date menu not read, retrying on the next run: {e!r}")
+        return
+    known = state.get("added") or {
+        name: dict.fromkeys(days, "") for name, days in state.get("digest_days", {}).items()}
+    new = {name: [d for d in days if d not in known.get(name, {})] for name, days in listed.items()}
+    # The target date has its own alerts.
+    news = {name: rest for name, days in new.items()
+            if (rest := [d for d in days if d != TARGET_DATE.isoformat()])}
+    if known and news:
+        log(f"new days: {news}")
+        status = "ON SALE" if TARGET_DATE.isoformat() in listed["Infinity"] else "not on sale yet"
+        first = next(iter(news))
+        body = [day_line(name, days) for name, days in news.items()]
+        body += [f"Added around {clock(now)}", f"{short(TARGET_DATE)} Infinity: {status}"]
+        if not notify("New Doomsday days added", "\n".join(body),
+                      showtimes_url(VERSIONS[first], date.fromisoformat(news[first][0])),
+                      urgent=False, priority=4):
+            return
+    when = now.isoformat(timespec="minutes") if known else ""
+    state["added"] = {name: {**known.get(name, {}), **dict.fromkeys(days, when)}
+                      for name, days in new.items()}
+
+
+def digest_body(data: dict, previous: dict | None, added: dict | None = None,
+                today: date | None = None) -> str:
     """At most 4 lines of LINE characters, so nothing is cut off on the lock screen."""
     lines = []
     for name, days in data.items():
@@ -325,9 +364,7 @@ def digest_body(data: dict, previous: dict | None) -> str:
             f"{short(date.fromisoformat(d))} ({shows(found)})"
             for d, found in days.items())
         if len(line) > LINE:
-            line = f"{name}: {ranges(list(days), weekdays=True)}"
-        if len(line) > LINE:
-            line = f"{name}: {ranges(list(days))}"
+            line = day_line(name, list(days))
         lines.append(line if days else f"{name}: no days yet")
     target = TARGET_DATE.isoformat()
     status = "ON SALE" if target in data["Infinity"] else "not on sale yet"
@@ -344,12 +381,19 @@ def digest_body(data: dict, previous: dict | None) -> str:
             line = "New: " + "; ".join(f"{name} {ranges(days)}" for name, days in new.items())
             if len(line) > LINE:
                 line = "New: " + ", ".join(f"{len(days)} {name}" for name, days in new.items()) + " days"
+        # If they all came at one known time, say when, as far as it fits.
+        times = {(added or {}).get(name, {}).get(d, "") for name, days in new.items() for d in days}
+        if len(times) == 1 and (when := times.pop()):
+            t = datetime.fromisoformat(when)
+            timed = line.replace("New:", f"New {'' if t.date() == today else f'{t:%a} '}{clock(t)}:", 1)
+            line = timed if len(timed) <= LINE else line
         lines.append(line)
     return "\n".join(lines)
 
 
-def send_digest(data: dict, previous: dict | None) -> bool:
-    return bool(notify("Doomsday daily update", digest_body(data, previous),
+def send_digest(data: dict, previous: dict | None, added: dict | None = None,
+                today: date | None = None) -> bool:
+    return bool(notify("Doomsday daily update", digest_body(data, previous, added, today),
                        f"{BASE}/showtimes?c={CINEMA_SLUG}&m={MOVIE_SLUG}", urgent=False, priority=4))
 
 
@@ -366,7 +410,7 @@ def digest(state: dict, now: datetime) -> None:
     except Exception as e:
         log(f"daily update postponed to the next run: {e!r}")
         return
-    if send_digest(data, state.get("digest_days")):
+    if send_digest(data, state.get("digest_days"), state.get("added"), today):
         state["digest_sent"] = state.pop("digest_due")
         state["digest_days"] = {name: list(days) for name, days in data.items()}
 
@@ -410,6 +454,8 @@ def main() -> int:
             return 0
         state = load_state()
         check(state)
+        save_state(state)
+        track_days(state, now)
         save_state(state)
         digest(state, now)
         save_state(state)
