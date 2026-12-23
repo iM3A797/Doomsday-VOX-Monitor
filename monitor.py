@@ -12,6 +12,7 @@ Usage:
     python monitor.py --once           # single check (GitHub Actions)
     python monitor.py --test-notify    # send a test alert on every configured channel
     python monitor.py --stop-alarm     # silence the tickets-live alarm
+    python monitor.py --rearm-alarm    # undo --stop-alarm
     python monitor.py --digest-now     # send the daily update right away
     python monitor.py --digest-preview # print the daily update without sending it
 """
@@ -268,7 +269,7 @@ def collect(today: date) -> dict[str, dict[str, list[str]]]:
 
 
 def digest_body(data: dict, previous: dict | None) -> str:
-    lines = [f"{CINEMA_NAME}, showtimes per day:"]
+    lines = [f"{CINEMA_NAME}, showtimes still bookable per day:"]
     for name, days in data.items():
         listed = ", ".join(f"{short(d)} ({len(found)})" for d, found in days.items())
         lines.append(f"\n{name}: {listed or 'none on sale'}")
@@ -310,6 +311,7 @@ def main() -> int:
     ap.add_argument("--once", action="store_true", help="run a single check and exit")
     ap.add_argument("--test-notify", action="store_true", help="send a test alert and exit")
     ap.add_argument("--stop-alarm", action="store_true", help="silence the tickets-live alarm")
+    ap.add_argument("--rearm-alarm", action="store_true", help="undo --stop-alarm")
     ap.add_argument("--digest-now", action="store_true", help="send the daily update and exit")
     ap.add_argument("--digest-preview", action="store_true", help="print the daily update and exit")
     args = ap.parse_args()
@@ -319,11 +321,11 @@ def main() -> int:
                     POLL_URL, urgent=False)
         return 0 if ok else 1
 
-    if args.stop_alarm:
+    if args.stop_alarm or args.rearm_alarm:
         state = load_state()
-        state["stopped"] = True
+        state["stopped"] = args.stop_alarm
         save_state(state)
-        log("alarm stopped")
+        log("alarm stopped" if args.stop_alarm else "alarm armed")
         return 0
 
     if args.digest_now or args.digest_preview:

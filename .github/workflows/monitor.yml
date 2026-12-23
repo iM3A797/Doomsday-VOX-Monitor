@@ -12,6 +12,7 @@ on:
         options:
           - once            # normal check
           - stop-alarm      # silence the tickets-live alarm
+          - rearm-alarm     # undo stop-alarm
           - digest-now      # send the daily update right away
           - digest-preview  # only print it in the log
           - test-notify     # send a test alert
@@ -59,7 +60,7 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
       - name: Save state
-        if: always() && contains(fromJSON('["once", "stop-alarm"]'), inputs.action || 'once')
+        if: always() && contains(fromJSON('["once", "stop-alarm", "rearm-alarm"]'), inputs.action || 'once')
         uses: actions/cache/save@v4
         with:
           path: state.json

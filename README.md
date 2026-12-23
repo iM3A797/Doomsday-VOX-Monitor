@@ -47,7 +47,7 @@ See the step-by-step guide in the conversation, or in short:
 5. Done. It runs every 5 minutes by itself.
 
 To watch a different date, add a repository **variable** (not a secret) `TARGET_DATE`, e.g. `2027-01-03`.
-To re-arm after stopping the alarm, delete the `vox-state-…` caches under **Actions → Caches**.
+To re-arm after stopping the alarm, run the *rearm-alarm* action.
 
 ## Backup trigger (cron-job.org)
 

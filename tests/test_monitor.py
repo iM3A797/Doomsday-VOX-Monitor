@@ -61,6 +61,9 @@ def test_stop_alarm_flag_saves_state(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["monitor.py", "--stop-alarm"])
     assert monitor.main() == 0
     assert monitor.load_state() == {"alarm": ["x"], "digest_sent": "2026-12-23", "stopped": True}
+    monkeypatch.setattr(sys, "argv", ["monitor.py", "--rearm-alarm"])
+    assert monitor.main() == 0
+    assert not monitor.load_state()["stopped"]
 
 
 def cairo(day, hour, minute=0, month=12, year=2026):
