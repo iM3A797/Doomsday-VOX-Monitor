@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """VOX Cinemas ticket monitor: Avengers: Doomsday (Infinity Vision),
-City Centre Alexandria, 2 Jan 2027. Alerts your phone when tickets drop.
+City Centre Alexandria, 2 Jan 2027. Alerts your phone when tickets drop, repeating
+on every check until stopped, and sends a daily update of the days on sale so far.
 
 Same detection as the old Spider-Man script: the cinema+movie+date filtered
 showtimes page lists /booking/0032-NNNNNN links only once that date is on sale.
@@ -10,6 +11,9 @@ Usage:
     python monitor.py                  # loop forever (every CHECK_INTERVAL_SECONDS)
     python monitor.py --once           # single check (GitHub Actions)
     python monitor.py --test-notify    # send a test alert on every configured channel
+    python monitor.py --stop-alarm     # silence the tickets-live alarm
+    python monitor.py --digest-now     # send the daily update right away
+    python monitor.py --digest-preview # print the daily update without sending it
 """
 from __future__ import annotations
 
@@ -20,9 +24,10 @@ import re
 import smtplib
 import sys
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent
 
@@ -56,14 +61,20 @@ MOVIE_NAME = env("MOVIE_NAME", "Avengers: Doomsday (Infinity Vision)")
 EARLY_SLUG = env("EARLY_WARNING_SLUG", "avengers-doomsday")
 TARGET_DATE = datetime.strptime(env("TARGET_DATE", "2027-01-02"), "%Y-%m-%d").date()
 INTERVAL = int(env("CHECK_INTERVAL_SECONDS", "60"))
-ALERT_REPEATS = int(env("ALERT_REPEATS", "3"))
+TZ = ZoneInfo("Africa/Cairo")
+DIGEST_HOUR = int(env("DIGEST_HOUR", "22"))  # Cairo time
 STATE_FILE = Path(env("STATE_FILE", str(ROOT / "state.json")))
 
-D = TARGET_DATE.strftime("%Y%m%d")
 DAY = f"{TARGET_DATE:%a %d %b %Y}"
 LABEL = f"{MOVIE_NAME} @ {CINEMA_NAME} on {DAY}"
-POLL_URL = f"{BASE}/showtimes?c={CINEMA_SLUG}&m={MOVIE_SLUG}&d={D}"
-EARLY_URL = f"{BASE}/showtimes?c={CINEMA_SLUG}&m={EARLY_SLUG}&d={D}"
+
+
+def showtimes_url(slug: str, day: date) -> str:
+    return f"{BASE}/showtimes?c={CINEMA_SLUG}&m={slug}&d={day:%Y%m%d}"
+
+
+POLL_URL = showtimes_url(MOVIE_SLUG, TARGET_DATE)
+EARLY_URL = showtimes_url(EARLY_SLUG, TARGET_DATE)
 BOOKING_RE = re.compile(rf"/booking/{CINEMA_CODE}-\d+")
 
 
@@ -81,6 +92,17 @@ def fetch(url: str) -> str:
 
 def bookings(html: str) -> list[str]:
     return sorted(set(BOOKING_RE.findall(html)))
+
+
+def on_sale(url: str) -> list[str]:
+    """Booking links on a showtimes page. Raises if VOX sent some other page."""
+    html = fetch(url)
+    found = bookings(html)
+    # An error or block page must not pass for "no showtimes": the real page always
+    # has the movie filter.
+    if not found and 'name="m"' not in html:
+        raise RuntimeError(f"not a showtimes page: {url}")
+    return found
 
 
 # ---------------------------------------------------------------- notify ---
@@ -101,8 +123,9 @@ def notify(title: str, body: str, url: str, urgent: bool = True) -> list[str]:
     if env("NTFY_TOPIC"):
         def ntfy():
             headers = {"Title": title, "Priority": "5" if urgent else "3",
-                       "Tags": "rotating_light,movie_camera", "Click": url,
-                       "Actions": f"view, Book now, {url}"}
+                       "Tags": "rotating_light,movie_camera" if urgent else "calendar",
+                       "Click": url,
+                       "Actions": f"view, {'Book now' if urgent else 'Open VOX'}, {url}"}
             if env("NTFY_EMAIL"):
                 headers["Email"] = env("NTFY_EMAIL")
             requests.post(f"{env('NTFY_SERVER', 'https://ntfy.sh')}/{env('NTFY_TOPIC')}",
@@ -182,31 +205,38 @@ def save_state(state: dict) -> None:
     STATE_FILE.write_text(json.dumps(state, indent=2))
 
 
-def check(state: dict) -> bool:
-    """One check cycle; mutates state. Returns True once alerting is finished."""
-    if state.get("done"):
-        log("already alerted; delete state to re-arm")
-        return True
+def alarm(found: list[str]) -> None:
+    notify("DOOMSDAY INFINITY VISION TICKETS LIVE!",
+           f"{LABEL}\n{len(found)} showtime(s) bookable. Book NOW!\n{BASE}{found[0]}\n"
+           "This repeats until you stop it.", POLL_URL, urgent=True)
+
+
+def check(state: dict) -> None:
+    """One check of the target date; mutates state. Alerts every time until stopped."""
+    if state.get("stopped"):
+        log("alarm was stopped; not checking the target date")
+        return
     try:
-        found = bookings(fetch(POLL_URL))
-        early = [] if state.get("early_alerted") else bookings(fetch(EARLY_URL))
+        found = on_sale(POLL_URL)
+        early = [] if found or state.get("early_alerted") else on_sale(EARLY_URL)
     except Exception as e:
         state["errors"] = state.get("errors", 0) + 1
         log(f"fetch error #{state['errors']}: {e!r}")
+        if state.get("alarm"):  # VOX not answering must not silence a running alarm
+            alarm(state["alarm"])
         if state["errors"] == 10:
             notify("VOX monitor: checks failing",
                    f"10 failed checks in a row. Last error: {e!r}", POLL_URL, urgent=False)
-        return False
+        return
     state["errors"] = 0
 
     if found:
-        state["alerts"] = state.get("alerts", 0) + 1
+        state["alarm"] = found
         log(f"*** AVAILABLE! {len(found)} showtime(s): {found}")
-        notify("DOOMSDAY INFINITY VISION TICKETS LIVE!",
-               f"{LABEL}\n{len(found)} showtime(s) bookable. Book NOW!\n{BASE}{found[0]}",
-               POLL_URL, urgent=True)
-        state["done"] = state["alerts"] >= ALERT_REPEATS
-        return state["done"]
+        alarm(found)
+        return
+    if state.pop("alarm", None):
+        log("showtimes are no longer listed; alarm paused until they return")
 
     if early:
         state["early_alerted"] = True
@@ -217,13 +247,71 @@ def check(state: dict) -> bool:
                EARLY_URL, urgent=True)
 
     log(f"not yet: {LABEL}")
-    return False
+
+
+# ---------------------------------------------------------- daily update ---
+
+VERSIONS = {"Infinity Vision": MOVIE_SLUG, "Regular": EARLY_SLUG}
+
+
+def short(day: str) -> str:
+    d = date.fromisoformat(day)
+    return f"{d:%a} {d.day} {d:%b}"
+
+
+def collect(today: date) -> dict[str, dict[str, list[str]]]:
+    """{version: {ISO day: booking links}} for the days on sale from today to the
+    target date. Raises on the first page VOX doesn't answer."""
+    days = [today + timedelta(n) for n in range((TARGET_DATE - today).days + 1)]
+    return {name: {d.isoformat(): found for d in days if (found := on_sale(showtimes_url(slug, d)))}
+            for name, slug in VERSIONS.items()}
+
+
+def digest_body(data: dict, previous: dict | None) -> str:
+    lines = [f"{CINEMA_NAME}, showtimes per day:"]
+    for name, days in data.items():
+        listed = ", ".join(f"{short(d)} ({len(found)})" for d, found in days.items())
+        lines.append(f"\n{name}: {listed or 'none on sale'}")
+    if previous is not None:
+        new = [f"{short(d)} ({name})" for name, days in data.items()
+               for d in days if d not in previous.get(name, [])]
+        lines.append(f"\nNew since last update: {', '.join(new) or 'nothing'}")
+    target = TARGET_DATE.isoformat()
+    status = "ON SALE" if target in data["Infinity Vision"] else "not on sale yet"
+    lines.append(f"\nYour date, {short(target)}, Infinity Vision: {status}")
+    return "\n".join(lines)
+
+
+def send_digest(data: dict, previous: dict | None) -> bool:
+    return bool(notify("Daily update: Doomsday days on sale", digest_body(data, previous),
+                       f"{BASE}/showtimes?c={CINEMA_SLUG}&m={MOVIE_SLUG}", urgent=False))
+
+
+def digest(state: dict, now: datetime) -> None:
+    """Send the daily update once per day from DIGEST_HOUR. Until every page has
+    answered and the message is out, it stays due and each run starts over."""
+    today = now.date()
+    if now.hour >= DIGEST_HOUR and state.get("digest_sent") != today.isoformat():
+        state["digest_due"] = today.isoformat()
+    if not state.get("digest_due"):
+        return
+    try:
+        data = collect(today)
+    except Exception as e:
+        log(f"daily update postponed to the next run: {e!r}")
+        return
+    if send_digest(data, state.get("digest_days")):
+        state["digest_sent"] = state.pop("digest_due")
+        state["digest_days"] = {name: list(days) for name, days in data.items()}
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="VOX ticket monitor")
     ap.add_argument("--once", action="store_true", help="run a single check and exit")
     ap.add_argument("--test-notify", action="store_true", help="send a test alert and exit")
+    ap.add_argument("--stop-alarm", action="store_true", help="silence the tickets-live alarm")
+    ap.add_argument("--digest-now", action="store_true", help="send the daily update and exit")
+    ap.add_argument("--digest-preview", action="store_true", help="print the daily update and exit")
     args = ap.parse_args()
 
     if args.test_notify:
@@ -231,12 +319,33 @@ def main() -> int:
                     POLL_URL, urgent=False)
         return 0 if ok else 1
 
+    if args.stop_alarm:
+        state = load_state()
+        state["stopped"] = True
+        save_state(state)
+        log("alarm stopped")
+        return 0
+
+    if args.digest_now or args.digest_preview:
+        data = collect(datetime.now(TZ).date())
+        for name, days in data.items():
+            for day, found in days.items():
+                log(f"{name} {day}: {found}")
+        print(digest_body(data, None))
+        return 0 if args.digest_preview or send_digest(data, None) else 1
+
     log(f"watching {POLL_URL}")
     while True:
+        now = datetime.now(TZ)
+        if now.date() > TARGET_DATE:
+            log(f"{DAY} has passed; nothing left to watch")
+            return 0
         state = load_state()
-        done = check(state)
+        check(state)
         save_state(state)
-        if args.once or done:
+        digest(state, now)
+        save_state(state)
+        if args.once:
             return 0
         time.sleep(INTERVAL)
 

@@ -5,10 +5,16 @@ on:
     - cron: "2-59/5 * * * *"  # every 5 min (GitHub's fastest), offset from :00 when GitHub is busiest
   workflow_dispatch:
     inputs:
-      test_notify:
-        description: "Send a test alert instead of checking VOX"
-        type: boolean
-        default: false
+      action:
+        description: "What to do"
+        type: choice
+        default: once
+        options:
+          - once            # normal check
+          - stop-alarm      # silence the tickets-live alarm
+          - digest-now      # send the daily update right away
+          - digest-preview  # only print it in the log
+          - test-notify     # send a test alert
 
 concurrency:
   group: vox-monitor
@@ -32,7 +38,7 @@ jobs:
           key: vox-state-${{ vars.TARGET_DATE || '2027-01-02' }}-${{ github.run_id }}
           restore-keys: vox-state-${{ vars.TARGET_DATE || '2027-01-02' }}-
       - name: Check VOX
-        run: python monitor.py ${{ inputs.test_notify && '--test-notify' || '--once' }}
+        run: python monitor.py --${{ inputs.action || 'once' }}
         env:
           TARGET_DATE: ${{ vars.TARGET_DATE || '2027-01-02' }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
@@ -53,7 +59,7 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
       - name: Save state
-        if: always() && !inputs.test_notify
+        if: always() && contains(fromJSON('["once", "stop-alarm"]'), inputs.action || 'once')
         uses: actions/cache/save@v4
         with:
           path: state.json

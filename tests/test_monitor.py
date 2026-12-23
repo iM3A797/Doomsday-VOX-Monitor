@@ -1,4 +1,5 @@
 import sys
+from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -6,7 +7,8 @@ import monitor  # noqa: E402
 
 LIVE = '<a href="/booking/0032-170001">19:30</a> <a href="/booking/0032-170002">22:45</a>'
 OTHER_CINEMA = '<a href="/booking/0028-568458">19:30</a>'
-EMPTY = "<p>No showtimes</p>"
+EMPTY = '<input type="checkbox" name="m" value="x" /><p>No showtimes</p>'
+BLOCK_PAGE = "<h1>Access denied</h1>"
 
 
 def run(pages, state, n=1):
@@ -33,11 +35,110 @@ def test_quiet():
     assert run({monitor.POLL_URL: EMPTY, monitor.EARLY_URL: EMPTY}, state, 3) == []
 
 
-def test_live_alerts_repeat_then_stop():
+def test_alarm_repeats_until_stopped():
     state = {}
-    sent = run({monitor.POLL_URL: LIVE, monitor.EARLY_URL: LIVE}, state, 5)
-    assert sent == [("DOOMSDAY INFINITY VISION TICKETS LIVE!", True)] * monitor.ALERT_REPEATS
-    assert state["done"]
+    pages = {monitor.POLL_URL: LIVE, monitor.EARLY_URL: LIVE}
+    assert run(pages, state, 20) == [("DOOMSDAY INFINITY VISION TICKETS LIVE!", True)] * 20
+    state["stopped"] = True
+    assert run(pages, state, 5) == []
+
+
+def test_alarm_survives_vox_not_answering_and_pauses_if_delisted():
+    state = {}
+    pages = {monitor.POLL_URL: LIVE, monitor.EARLY_URL: EMPTY}
+    run(pages, state)
+    pages[monitor.POLL_URL] = BLOCK_PAGE
+    assert len(run(pages, state, 2)) == 2
+    pages[monitor.POLL_URL] = EMPTY
+    assert run(pages, state, 2) == []
+    pages[monitor.POLL_URL] = LIVE
+    assert len(run(pages, state, 2)) == 2
+
+
+def test_stop_alarm_flag_saves_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(monitor, "STATE_FILE", tmp_path / "state.json")
+    monitor.save_state({"alarm": ["x"], "digest_sent": "2026-12-23"})
+    monkeypatch.setattr(sys, "argv", ["monitor.py", "--stop-alarm"])
+    assert monitor.main() == 0
+    assert monitor.load_state() == {"alarm": ["x"], "digest_sent": "2026-12-23", "stopped": True}
+
+
+def cairo(day, hour, minute=0, month=12, year=2026):
+    return datetime(year, month, day, hour, minute, tzinfo=monitor.TZ)
+
+
+def digests(monkeypatch, live, broken=()):
+    """Fake VOX: `live` holds (slug, ISO day) on sale. Returns (sent, fetched)."""
+    sent, fetched = [], []
+
+    def fetch(url):
+        fetched.append(url)
+        for slug, day in broken:
+            if url == monitor.showtimes_url(slug, date.fromisoformat(day)):
+                raise TimeoutError("hang")
+        return LIVE if any(url == monitor.showtimes_url(s, date.fromisoformat(d)) for s, d in live) else EMPTY
+
+    monkeypatch.setattr(monitor, "fetch", fetch)
+    monkeypatch.setattr(monitor, "notify",
+                        lambda title, body, url, urgent=True: sent.append((title, body, urgent)) or ["ntfy"])
+    return sent, fetched
+
+
+IV, REG = monitor.MOVIE_SLUG, monitor.EARLY_SLUG
+
+
+def test_digest_once_a_day_at_22_cairo(monkeypatch):
+    live = [(IV, "2026-12-24"), (REG, "2026-12-23"), (REG, "2026-12-24")]
+    sent, fetched = digests(monkeypatch, live)
+    state = {}
+    monitor.digest(state, cairo(23, 21, 59))
+    assert sent == [] and fetched == []
+    for minute in (0, 2, 58):
+        monitor.digest(state, cairo(23, 22, minute))
+    monitor.digest(state, cairo(24, 9))
+    assert len(sent) == 1
+    assert len(fetched) == 2 * 11  # 23 Dec to 2 Jan inclusive, both versions
+    title, body, urgent = sent[0]
+    assert title != "DOOMSDAY INFINITY VISION TICKETS LIVE!" and not urgent
+    assert "Infinity Vision: Thu 24 Dec (2)\n" in body
+    assert "Regular: Wed 23 Dec (2), Thu 24 Dec (2)" in body
+    assert "Sat 2 Jan, Infinity Vision: not on sale yet" in body
+
+    live.append((IV, "2027-01-02"))
+    monitor.digest(state, cairo(24, 22))
+    assert len(sent) == 2
+    assert "New since last update: Sat 2 Jan (Infinity Vision)" in sent[1][1]
+    assert "Infinity Vision: ON SALE" in sent[1][1]
+
+
+def test_digest_waits_for_every_page_even_past_midnight(monkeypatch):
+    broken = [(REG, "2026-12-30")]
+    sent, _ = digests(monkeypatch, [], broken)
+    state = {}
+    monitor.digest(state, cairo(23, 22))
+    monitor.digest(state, cairo(23, 23, 58))
+    assert sent == []
+    broken.clear()
+    monitor.digest(state, cairo(24, 0, 2))
+    assert len(sent) == 1
+    monitor.digest(state, cairo(24, 12))
+    assert len(sent) == 1
+    monitor.digest(state, cairo(24, 22))
+    assert len(sent) == 2
+
+
+def test_digest_retried_if_no_channel_worked(monkeypatch):
+    digests(monkeypatch, [])
+    monkeypatch.setattr(monitor, "notify", lambda *a, **k: [])
+    state = {}
+    monitor.digest(state, cairo(23, 22))
+    assert "digest_sent" not in state and state["digest_due"]
+
+
+def test_digest_on_target_day(monkeypatch):
+    sent, fetched = digests(monkeypatch, [(IV, "2027-01-02")])
+    monitor.digest({}, cairo(2, 22, month=1, year=2027))
+    assert len(sent) == 1 and len(fetched) == 2
 
 
 def test_early_warning_once():
