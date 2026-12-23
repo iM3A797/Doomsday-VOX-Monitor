@@ -173,7 +173,7 @@ def test_listed_days_reads_the_date_menu(monkeypatch):
     link = '<li> <a href="/showtimes?c&#x3D;city-centre-alexandria&amp;d&#x3D;%s">x</a> </li>'
     page = ('<input type="hidden" class="" name="m" value="avengers-doomsday" />'
             '<input type="hidden" class="" name="d" value="20261223" />'
-            '<nav class="date-filter" ><ol><li> <span>Today</span> </li>' + link % "20261224"
+            '<nav\n  class="date-filter"\n ><ol><li> <span>Today</span> </li>' + link % "20261224"
             + link % "20270102" + link % "20270103" + "</ol></nav>" + link % "20261231")
     monkeypatch.setattr(monitor, "fetch", lambda url: page + LIVE)
     assert monitor.listed_days("x") == ["2026-12-23", "2026-12-24", "2027-01-02"]

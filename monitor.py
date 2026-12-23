@@ -278,7 +278,7 @@ def listed_days(slug: str) -> list[str]:
     page = html.unescape(fetch(url))
     if 'name="m"' not in page:
         raise RuntimeError(f"not a showtimes page: {url}")
-    menu = re.search(r'<nav class="date-filter".*?</nav>', page, re.S)
+    menu = re.search(r'<nav\s+class="date-filter".*?</nav>', page, re.S)
     days = set(re.findall(r"[?&]d=(\d{8})", menu.group())) if menu else set()
     # The day being shown is plain text in the menu, without a link.
     shown = re.search(r'name="d"\s+value="(\d{8})"', page)
