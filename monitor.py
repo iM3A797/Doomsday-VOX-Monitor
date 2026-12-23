@@ -271,17 +271,20 @@ def collect(today: date) -> dict[str, dict[str, list[str]]]:
 
 
 def digest_body(data: dict, previous: dict | None) -> str:
-    lines = [f"{CINEMA_NAME}, showtimes still bookable per day:"]
+    # The days come first and without blank lines: phone previews show only ~4 lines.
+    lines = []
     for name, days in data.items():
-        listed = ", ".join(f"{short(d)} ({len(found)})" for d, found in days.items())
-        lines.append(f"\n{name}: {listed or 'none on sale'}")
+        listed = ", ".join(f"{short(d)} ({len(found)} show{'s' if len(found) != 1 else ''})"
+                           for d, found in days.items())
+        lines.append(f"Available {name}: {listed or 'no days yet'}")
+    target = TARGET_DATE.isoformat()
+    status = "ON SALE" if target in data["Infinity Vision"] else "not on sale yet"
+    lines.append(f"Your date {short(target)}, Infinity Vision: {status}")
     if previous is not None:
         new = [f"{short(d)} ({name})" for name, days in data.items()
                for d in days if d not in previous.get(name, [])]
-        lines.append(f"\nNew since last update: {', '.join(new) or 'nothing'}")
-    target = TARGET_DATE.isoformat()
-    status = "ON SALE" if target in data["Infinity Vision"] else "not on sale yet"
-    lines.append(f"\nYour date, {short(target)}, Infinity Vision: {status}")
+        lines.append(f"New since last update: {', '.join(new) or 'nothing'}")
+    lines.append(CINEMA_NAME)
     return "\n".join(lines)
 
 

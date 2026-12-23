@@ -106,8 +106,8 @@ def test_digest_once_a_day_at_22_cairo(monkeypatch):
     assert len(fetched) == 2 * 11  # 23 Dec to 2 Jan inclusive, both versions
     title, body, urgent, priority = sent[0]
     assert title != "DOOMSDAY INFINITY VISION TICKETS LIVE!" and not urgent and priority == 4
-    assert "Infinity Vision: Thu 24 Dec (2)\n" in body
-    assert "Regular: Wed 23 Dec (2), Thu 24 Dec (2)" in body
+    assert body.startswith("Available Infinity Vision: Thu 24 Dec (2 shows)\n")
+    assert "Available Regular: Wed 23 Dec (2 shows), Thu 24 Dec (2 shows)" in body
     assert "Sat 2 Jan, Infinity Vision: not on sale yet" in body
 
     live.append((IV, "2027-01-02"))
